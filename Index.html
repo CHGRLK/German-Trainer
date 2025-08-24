@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>German Trainer PWA</title>
+
+<!-- ✅ PWA Meta -->
+<link rel="manifest" href="data:application/manifest+json,{
+  &quot;name&quot;: &quot;German Trainer&quot;,
+  &quot;short_name&quot;: &quot;Trainer&quot;,
+  &quot;start_url&quot;: &quot;.&quot;,
+  &quot;display&quot;: &quot;standalone&quot;,
+  &quot;background_color&quot;: &quot;#f3d9d6&quot;,
+  &quot;theme_color&quot;: &quot;#49a26d&quot;
+}">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="German Trainer">
+
+<style>
+  body { margin:0; font-family:sans-serif; background:#faf9f8; }
+  header{background:#6c63ff;color:#fff;text-align:center;padding:14px;font-size:20px;font-weight:600;position:relative}
+  header .menu-left, header .menu-right{
+    position:absolute;top:12px;font-size:24px;cursor:pointer;
+  }
+  header .menu-left{left:12px}
+  header .menu-right{right:12px}
+  .wrap{padding:10px}
+  section{background:#fff;padding:12px;border-radius:8px;margin-bottom:12px;box-shadow:0 2px 6px rgba(0,0,0,.1)}
+
+  label{display:block;margin:10px 0 4px;font-weight:600}
+  input, select, textarea{width:100%;padding:10px;margin-bottom:8px;border:1px solid #ccc;border-radius:8px;font-size:14px}
+  textarea{min-height:60px;resize:vertical}
+  button{padding:12px;border-radius:10px;border:none;font-weight:600;color:#fff;margin-top:6px;width:100%}
+  .btn-start{background:#49a26d}
+  .btn-play{background:#d24ce9}
+  .btn-talk{background:#6c63ff}
+  .btn-check{background:#ff9f1c}
+  .btn-translate{background:#d04a2d}
+  .btn-speak{background:#666}
+
+  .sidepanel{
+    position:fixed;top:0;bottom:0;width:80%;max-width:300px;
+    background:#fff;z-index:999;padding:20px;box-shadow:2px 0 8px rgba(0,0,0,.2);
+    transform:translateX(-100%);transition:transform .3s ease;
+    overflow-y:auto;
+  }
+  .sidepanel.right{right:0;left:auto;transform:translateX(100%)}
+  .sidepanel.open{transform:translateX(0)}
+  .closebtn{position:absolute;top:10px;right:14px;font-size:22px;cursor:pointer}
+</style>
+</head>
+<body>
+<header>
+  <span class="menu-left">☰</span>
+  German Trainer
+  <span class="menu-right">☰</span>
+</header>
+
+<div class="wrap">
+  <section>
+    <label>Trainer (German)</label>
+    <textarea id="trainerDE" readonly></textarea>
+    <label>Trainer (English)</label>
+    <textarea id="trainerEN" readonly></textarea>
+    <button class="btn-play" id="btnPlay">▶ Play Question</button>
+    <button class="btn-talk" id="btnTalk">🎤 Start Talking</button>
+    <button class="btn-check" id="btnCheck">✅ Check Answer</button>
+    <label>Your Answer (German)</label>
+    <textarea id="userDE"></textarea>
+    <label>Your Answer (English)</label>
+    <textarea id="userEN" readonly></textarea>
+    <label>Better Answer (German)</label>
+    <textarea id="betterDE" readonly></textarea>
+    <label>Better Answer (English)</label>
+    <textarea id="betterEN" readonly></textarea>
+    <label>Explanation</label>
+    <textarea id="explain" readonly></textarea>
+  </section>
+</div>
+
+<!-- Left Panel -->
+<div id="leftPanel" class="sidepanel">
+  <span class="closebtn" onclick="togglePanel('left')">&times;</span>
+  <h2>Settings</h2>
+  <label>API Key</label>
+  <input id="apiKey" type="password" placeholder="sk-..." />
+  <label>Level</label>
+  <select id="level"><option>A1</option><option>A2</option><option>B1</option><option>B2</option><option>C1</option><option>C2</option></select>
+  <label>Scenario</label>
+  <input id="scenario" type="text" placeholder="Ordering at a bakery" />
+  <button class="btn-start" id="btnStart">Start Session</button>
+  <div id="leftStatus" style="margin-top:10px;font-size:12px;color:#555"></div>
+</div>
+
+<!-- Right Panel -->
+<div id="rightPanel" class="sidepanel right">
+  <span class="closebtn" onclick="togglePanel('right')">&times;</span>
+  <h2>Translator</h2>
+  <label>English → German</label>
+  <textarea id="freeEN"></textarea>
+  <button class="btn-translate" id="btnTranslate">Translate</button>
+  <button class="btn-speak" id="btnSpeakTrans">🔊 Listen</button>
+  <label>German</label>
+  <textarea id="freeDE" readonly></textarea>
+  <label>Explanation</label>
+  <textarea id="explainTrans" readonly></textarea>
+</div>
+
+<script>
+function togglePanel(side){document.getElementById(side+"Panel").classList.toggle("open");}
+document.querySelector("header .menu-left").onclick=()=>togglePanel("left");
+document.querySelector("header .menu-right").onclick=()=>togglePanel("right");
+
+const $=id=>document.getElementById(id);
+const api={key:null,model:"gpt-4.1-mini",async chat(msgs){
+  const res=await fetch("https://api.openai.com/v1/chat/completions",{
+    method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+api.key},
+    body:JSON.stringify({model:api.model,temperature:0.6,messages:msgs})
+  });
+  const data=await res.json();return data.choices?.[0]?.message?.content?.trim()??"";}};
+
+function ttsSpeak(txt){let u=new SpeechSynthesisUtterance(txt);u.lang="de-DE";speechSynthesis.speak(u);}
+
+// ====== Mic ======
+let recognition;
+function initMic(){
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){alert("SpeechRecognition not supported");return;}
+  recognition=new SR();recognition.lang="de-DE";recognition.continuous=true;
+  recognition.onresult=e=>{
+    let t="";for(let i=e.resultIndex;i<e.results.length;i++){t+=e.results[i][0].transcript;}
+    $("userDE").value=t;};
+}
+$("btnTalk").onclick=()=>{if(!recognition)initMic();if(!recognition)return;
+  if($("btnTalk").textContent.includes("Start")){recognition.start();$("btnTalk").textContent="🛑 Stop Talking";}
+  else{recognition.stop();$("btnTalk").textContent="🎤 Start Talking";}};
+
+// ====== Scenario ======
+$("btnStart").onclick=async()=>{
+  api.key=$("apiKey").value.trim();if(!api.key){$("leftStatus").textContent="Enter API key";return;}
+  $("leftStatus").textContent="Loading scenario…";
+  const sys=`You are a warm German trainer at CEFR ${$("level").value}. Short, friendly.`;
+  const usr=`Scenario: ${$("scenario").value||"Small talk"}.
+GERMAN: …
+ENGLISH: …`;
+  const out=await api.chat([{role:"system",content:sys},{role:"user",content:usr}]);
+  const mDe=out.match(/GERMAN:\s*(.*)/i),mEn=out.match(/ENGLISH:\s*(.*)/i);
+  $("trainerDE").value=(mDe?mDe[1]:out).trim();
+  $("trainerEN").value=(mEn?mEn[1]:"").trim();
+  togglePanel("left");
+  $("leftStatus").textContent="Ready!";
+};
+
+// ====== Check ======
+$("btnCheck").onclick=async()=>{
+  if(!$("userDE").value.trim())return;
+  $("explain").value="Evaluating…";
+  const sys=`Supportive German tutor. Return JSON only.`;
+  const usr=`Trainer: ${$("trainerDE").value}
+Learner: ${$("userDE").value}`;
+  let raw=await api.chat([{role:"system",content:sys},{role:"user",content:usr}]);
+  try{
+    const r=JSON.parse(raw);
+    $("explain").value=r.explanation||"";
+    $("betterDE").value=r.improved_de||"";
+    $("betterEN").value=r.improved_en||"";
+    $("trainerDE").value=r.next_trainer_de||"";
+    $("trainerEN").value=r.next_trainer_en||"";
+    if(r.next_trainer_de)ttsSpeak(r.next_trainer_de);
+  }catch(e){$("explain").value="Could not parse: "+raw;}
+};
+
+// ====== Play ======
+$("btnPlay").onclick=()=>{if($("trainerDE").value)ttsSpeak($("trainerDE").value);};
+
+// ====== Translate ======
+$("btnTranslate").onclick=async()=>{
+  const txt=$("freeEN").value;if(!txt)return;
+  const res=await api.chat([{role:"system",content:"Translate EN->DE"},{role:"user",content:txt}]);
+  $("freeDE").value=res;
+};
+$("btnSpeakTrans").onclick=()=>{if($("freeDE").value)ttsSpeak($("freeDE").value);};
+
+// ====== Service Worker (offline) ======
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.register(URL.createObjectURL(new Blob([`
+    self.addEventListener('install',e=>e.waitUntil(caches.open('gt').then(c=>c.addAll(['.']))));
+    self.addEventListener('fetch',e=>e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request))));
+  `],{type:'text/javascript'})));
+}
+</script>
+</body>
+</html>
